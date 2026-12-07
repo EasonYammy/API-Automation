@@ -19,7 +19,7 @@ def setup_and_cleanup_user(base_url,headers,test_user):
                "products":[{"productId":"","model":"ALLMODELS","productName":""}],
                "roleType":"1"
           }
-          response=requests.post(add_url,headers=headers,json=body)
+          response=requests.post(add_url,headers=headers,json=body,proxies={"http": None, "https": None})
           result=response.json()
 
           if result.get('code') !=0 and "已存在"  not in str(result.get('msg')) and "10000" not in str(result.get('code')):
@@ -32,7 +32,7 @@ def setup_and_cleanup_user(base_url,headers,test_user):
                "size": "10", 
                "uid": target_uid         
           }
-          res=requests.get(list_url,headers=headers,params=params).json()
+          res=requests.get(list_url,headers=headers,params=params,proxies={"http": None, "https": None}).json()
           if res.get("code")==0 and len(res["data"]["records"])>0:
                 created_user_id=res["data"]["records"][0].get("userId")
                 print(f"\n 成功提取到userId:{created_user_id}")
@@ -41,12 +41,12 @@ def setup_and_cleanup_user(base_url,headers,test_user):
      if created_user_id:
             with allure.step(f"[后置]清理测试数据(userId:{created_user_id})"):
                  del_url=f"{base_url}/api/dreame-user/userproduct/delWhite"
-                 del_response=requests.post(del_url,headers=headers,json=[created_user_id])
+                 del_response=requests.post(del_url,headers=headers,json=[created_user_id],proxies={"http": None, "https": None})
                  del_result=del_response.json()
                  if  del_result.get('code')==0:
                         print(f"\n🧹 完美清理测试脏数据！已删除 userId: {created_user_id}")
                  else:
-                        print(f"\n⚠️ 清理失败，服务器返回: {del_result}")
+                        print(f"\n清理失败，服务器返回: {del_result}")
      else:
             print("\n 未获取到 userId，跳过后置清理。")
 
@@ -71,7 +71,7 @@ def test_query_whitelist(base_url,headers,setup_and_cleanup_user,test_user):
 
 
     with allure.step("1.发送新增白名单用户的POST请求"):
-        response=requests.get(url,headers=headers,params=WHITE_PARAMS)
+        response=requests.get(url,headers=headers,params=WHITE_PARAMS,proxies={"http": None, "https": None})
 
     with allure.step ("2.验证HTTP状态码和业务状态码"):
         assert response.status_code==200,f"HTTP状态码错误,实际为:{response.status_code}"

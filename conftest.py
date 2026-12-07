@@ -1,5 +1,12 @@
+import sys
+import io
+# 👇 强制系统输出使用 utf-8
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
+
 import pytest
 import os
+
 import requests
 import yaml
 
@@ -30,7 +37,7 @@ def test_account(pytestconfig):
 
 @pytest.fixture(scope="session")
 def auth_token(base_url,test_account):
-    print(f"\n🚀 云端 Runner 正在尝试连接: {base_url}")
+    print(f"\n 云端 Runner 正在尝试连接: {base_url}")
     print("\n正在自动登录获取最新的token...")
     login_url=f"{ base_url}/api/dreame-auth/oauth/token"
 
@@ -48,7 +55,7 @@ def auth_token(base_url,test_account):
         "authorization":"Basic ZHJlYW1lX3N5czo0TDZyZjVTb0Jlc3hsTWdj",
         "tenant-id":"000000"
     }
-    response=requests.post(login_url,headers=login_headers,params=LOGIN_PARAMS)
+    response=requests.post(login_url,headers=login_headers,params=LOGIN_PARAMS,proxies={"http": None, "https": None})
     result=response.json()
 
     token=result.get("access_token")

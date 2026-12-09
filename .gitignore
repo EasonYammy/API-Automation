@@ -12,3 +12,6 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
+
+# 忽略 SQLite 数据库文件（极其重要！）
+*.db

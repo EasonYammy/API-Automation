@@ -4,6 +4,7 @@ import os
 import threading
 import sqlite3
 from datetime import datetime
+import jenkins
 
 app = Flask(__name__)
 
@@ -27,7 +28,7 @@ def init_db():
 # 启动时先初始化数据库
 init_db()
 
-# 前端 HTML（增加了历史记录表格）
+# 前端 HTML
 HTML_TEMPLATE = """
 <!DOCTYPE html>
 <html>
@@ -45,7 +46,7 @@ HTML_TEMPLATE = """
         }
         button:hover { background-color: #0056b3; }
         button:disabled { background-color: #ccc; cursor: not-allowed; }
-        #status { margin-top: 20px; font-size: 16px; color: #555; }
+        #status { margin-top: 20px; font-size: 16px; color: #555; font-weight: bold; }
         #report-link { display: none; margin-top: 20px; font-size: 18px; font-weight: bold; }
         
         /* 表格样式 */
@@ -74,7 +75,7 @@ HTML_TEMPLATE = """
 
     <hr style="width: 60%; margin-top: 40px;">
     
-    <h2>📊 历史执行记录</h2>
+    <h2>📊 历史执行记录 (自动刷新)</h2>
     <table id="history-table">
         <thead>
             <tr>
@@ -89,20 +90,29 @@ HTML_TEMPLATE = """
     </table>
 
     <script>
-        // 页面加载时，自动拉取历史记录
+        let pollTimer = null;
+        let lastRowCount = -1; // 记录上一次的数据行数，用于检测是否有新数据
+
+        // 页面加载时，自动拉取历史记录并开启轮询
         window.onload = function() {
             loadHistory();
+            startPolling(5000); // 默认每 5 秒刷新一次
         };
 
+        function startPolling(interval) {
+            if (pollTimer) clearInterval(pollTimer);
+            pollTimer = setInterval(loadHistory, interval);
+        }
+
         function loadHistory() {
-            fetch('/api/history')
+            // 加上时间戳参数，强制浏览器不走缓存
+            fetch('/api/history?t=' + new Date().getTime())
             .then(response => response.json())
             .then(data => {
                 const tbody = document.querySelector('#history-table tbody');
                 tbody.innerHTML = ""; 
                 data.forEach(row => {
                     const tr = document.createElement('tr');
-                    // 如果是 SUCCESS 显示绿色，FAILED 显示红色
                     const color = row.status === '成功' ? 'green' : 'red';
                     tr.innerHTML = `
                         <td>${row.exec_time}</td>
@@ -111,19 +121,32 @@ HTML_TEMPLATE = """
                     `;
                     tbody.appendChild(tr);
                 });
-            });
+
+                // 如果发现行数变多了，说明有 Jenkins 的新回调数据进来了
+                if (lastRowCount !== -1 && data.length > lastRowCount) {
+                    console.log("检测到新数据，表格已自动更新！");
+                    const btn = document.getElementById('run-btn');
+                    if (btn.innerText === "重新测试") {
+                        document.getElementById('status').innerText = "🎉 Jenkins 执行完成，记录已自动更新！";
+                        // 拿到结果后，恢复为 5 秒刷新一次
+                        startPolling(5000); 
+                    }
+                }
+                // 记录当前行数
+                lastRowCount = data.length;
+            })
+            .catch(err => console.error("拉取历史记录失败:", err));
         }
 
         function runTest() {
             const btn = document.getElementById('run-btn');
             const status = document.getElementById('status');
             const link = document.getElementById('report-link');
-            
             const module = document.getElementById('module-select').value;
 
             btn.disabled = true;
             btn.innerText = "任务下发中...";
-            status.innerText = `正在后台执行 [${module}] 测试...`;
+            status.innerText = `正在等待 Jenkins 执行 [${module}] 测试...`;
             link.style.display = "none";
 
             fetch('/api/run', { 
@@ -136,11 +159,9 @@ HTML_TEMPLATE = """
                 btn.disabled = false;
                 btn.innerText = "重新测试";
                 if (data.status === 'success') {
-                    status.innerText = "✅ 任务执行完成！";
-                    link.href = "/report/?t=" + new Date().getTime();
-                    link.style.display = "block";
-                    // 执行完后，刷新历史记录表格
-                    loadHistory();
+                    status.innerText = "⏳ 任务已下发给 Jenkins，正在等待执行结果（页面会自动更新）...";
+                    // 刚下发任务时，把轮询频率调高到每 2 秒一次
+                    startPolling(2000); 
                 } else {
                     status.innerText = "❌ 执行失败：" + data.message;
                 }
@@ -156,32 +177,10 @@ HTML_TEMPLATE = """
 </html>
 """
 
-def run_pytest_in_background(module):
-    print(f"\n>> 后台线程开始执行自动化测试 | 模块: {module}")
-    cmd = "pytest"
-    if module == 'CATEGORY':
-        cmd += " test_iot_category.py"
-    elif module == 'WHITELIST':
-        cmd += " test_iot_whitelist.py"
-    cmd += " --alluredir=./allure-results --clean-alluredir"
-    
-    # 执行 pytest 并捕获返回状态码 (0成功，1失败)
-    result = subprocess.run(cmd, shell=True)
-    status_text = "成功" if result.returncode == 0 else "失败"
-    
-    # 保存到数据库
-    conn = sqlite3.connect('test_records.db')
-    cursor = conn.cursor()
-    exec_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    cursor.execute('INSERT INTO history (exec_time, module, status) VALUES (?, ?, ?)', (exec_time, module, status_text))
-    conn.commit()
-    conn.close()
-    
-    print(f">> 后台线程测试执行结束！状态: {status_text}\n")
-
 @app.route('/')
 def index():
     response = app.make_response(render_template_string(HTML_TEMPLATE))
+    # 强制禁用网页缓存
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return response
 
@@ -189,13 +188,51 @@ def index():
 def run_test():
     try:
         data = request.json
-        module = data.get('module', 'ALL')
-
-        t = threading.Thread(target=run_pytest_in_background, args=(module,))
-        t.start()
+        module = data.get("module", "ALL")
         
-        return jsonify({"status": "success"})
+        print(f"\n👉 收到前端请求，准备触发 Jenkins，模块参数: {module}")
+        
+        # 1. 连接 Jenkins
+        server = jenkins.Jenkins(
+            "http://localhost:8081", 
+            username="ningyixun", 
+            password="113e87f8811d01f54c3c847e74b28020f4"
+        )
+        
+        # 2. 触发构建
+        job_name = 'API-Automation-Test/API-Test-Pipeline'
+        server.build_job(job_name, parameters={'MODULE': module})
+        
+        print(f"✅ 成功触发 Jenkins 任务: {job_name}")
+        return jsonify({"status": "success", "message": "任务已成功下发给 Jenkins"})
+        
     except Exception as e:
+        print(f"\n❌ 触发 Jenkins 失败: {str(e)}")
+        return jsonify({"status": "error", "message": str(e)})
+
+@app.route('/api/jenkins_callback', methods=['POST'])
+def jenkins_callback():
+    """接受 Jenkins 回调通知并写入数据库"""
+    try:
+        data = request.json
+        module = data.get('module', 'UNKNOWN')
+        status_en = data.get('status', 'UNKNOWN')
+
+        # 把 Jenkins 的英文状态转为中文
+        status_text = '成功' if status_en == 'SUCCESS' else '失败'
+        
+        # 写入数据库
+        conn = sqlite3.connect('test_records.db')
+        cursor = conn.cursor()
+        exec_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute('INSERT INTO history (exec_time, module, status) VALUES (?, ?, ?)', (exec_time, module, status_text))
+        conn.commit()
+        conn.close()
+        
+        print(f"\n🎉 收到 Jenkins 回调，模块: {module}, 状态: {status_text}")
+        return jsonify({"status": "received"})
+    except Exception as e:
+        print(f"\n处理 Jenkins 回调失败: {str(e)}")
         return jsonify({"status": "error", "message": str(e)})
 
 @app.route('/api/history', methods=['GET'])
@@ -207,7 +244,6 @@ def get_history():
     rows = cursor.fetchall()
     conn.close()
     
-    # 转成字典列表返回给前端
     history_list = [{"exec_time": r[0], "module": r[1], "status": r[2]} for r in rows]
     return jsonify(history_list)
 
@@ -224,5 +260,5 @@ def report_files(filename):
     report_dir = os.path.abspath("./allure-report")
     return send_from_directory(report_dir, filename)
 
-# if __name__ == '__main__':
-#     app.run(host='0.0.0.0', port=5000, debug=True)
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000, debug=True)

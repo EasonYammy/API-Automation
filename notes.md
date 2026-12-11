@@ -10,6 +10,9 @@
     ***list[-1]取倒数第一个元素
     ***list.sort()原地排序
 *切片*：token[:20] 截取前20位
+*REST端点*：后端暴露给前端具体的url地址
+    ***接口特点；用url代表资源(比如/users代表用户、/whitelist代表白名单)、用http方法代表动作(get、post、put/patch、delete)
+
 
 
 **pytest知识点速记**
@@ -70,6 +73,24 @@
          shell=True：在Windows下,python把这条字符串交给系统的cmd.exe执行
          capture_output=True:把命令执行后输出的文字存到python变量里
          text=True:把输出的字节流变成普通字符
+
+
+**SQLite数据库模块**
+*定义初始化数据化模块：*
+     ```import sqlite3```     导入sqlit3数据库
+     ```def init_db():```     定义初始化数据库的函数
+        ```conn=sqlite3.connect('test_records.db')```   连接或创建一个名为test_records.db的数据库文件
+        ```cursor=conn.cursor()```      创建一个游标对象,用于执行SQL语句
+        ```cursor.execute(''' ```        执行SQL语句,如果history表不存在，就创建它
+            ```CREATE TABLE IF NOT EXISTS history(```
+                ```id INTRGER PRIMARY KEY AUTOINCREMENT,```     包含三个字段：自增主键id
+                ```exec_time TEXT,```                           执行时间exec_time
+                ```module TEXT,```                              模块名module
+                ```status TEXT```                               状态status
+            ```)''')```  
+        ```conn.commit()```          提交事务(把改动保存文件)
+        ```conn.close()```           关闭数据库连接,释放资源
+     ```init_db()```                 在falsk启用前，调用这个函数
 
         
 
